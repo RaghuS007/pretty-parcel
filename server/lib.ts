@@ -62,7 +62,7 @@ export function corsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get("Origin");
   if (!origin) return {};
   // Assets and API share an origin in production; CORS only matters for
-  // local dev (Expo :8081 → worker :8787). Credentials require an exact origin echo.
+  // local dev (Expo :8081 → API server :8787). Credentials require an exact origin echo.
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Credentials": "true",

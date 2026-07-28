@@ -1,6 +1,7 @@
-// Pretty Parcel API — Cloudflare Worker + D1.
-// Serves /api/* ; all other paths fall through to the static Expo web assets
-// configured in wrangler.toml. Response shapes match src/repository/ApiRepository.ts.
+// Pretty Parcel API — plain-TS fetch(Request) handler, run under Node via
+// server/node-entry.ts (Hostinger) against MySQL. Serves /api/* ; all other
+// paths fall through to the static Expo web assets served by node-entry.ts.
+// Response shapes match src/repository/ApiRepository.ts.
 
 import {
   Env,
@@ -290,12 +291,12 @@ async function createProduct(req: Request, env: Env): Promise<Response> {
   return json(req, { product: serializeProduct(row!) }, 201);
 }
 
-// ---------- images (R2) ----------
+// ---------- images (local disk via LocalImageStore) ----------
 
 
 async function uploadImage(req: Request, env: Env): Promise<Response> {
   if (!env.IMAGES) {
-    return errorJson(req, "Image uploads are disabled because R2 storage is not configured", 503);
+    return errorJson(req, "Image uploads are disabled because image storage is not configured", 503);
   }
   let formData: FormData;
   try {
@@ -408,9 +409,9 @@ async function sendOtp(req: Request, env: Env): Promise<Response> {
   const code = randomOtp();
   await env.DB.prepare(
     `INSERT INTO otp_codes (mobile, code, expires_at, attempts, last_sent_at)
-     VALUES (?, ?, ?, 0, ?) AS new
-     ON DUPLICATE KEY UPDATE code = new.code, expires_at = new.expires_at,
-       attempts = 0, last_sent_at = new.last_sent_at`
+     VALUES (?, ?, ?, 0, ?)
+     ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at),
+       attempts = 0, last_sent_at = VALUES(last_sent_at)`
   ).bind(mobile, await sha256Hex(code), now + OTP_TTL_SECONDS, now).run();
 
   // No SMS provider integrated yet. In dev mode the OTP is returned in the
@@ -448,10 +449,10 @@ async function verifyOtp(req: Request, env: Env): Promise<Response> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM otp_codes WHERE mobile = ?").bind(mobile),
     env.DB.prepare(
-      `INSERT INTO users (mobile, name, role) VALUES (?, ?, ?) AS new
+      `INSERT INTO users (mobile, name, role) VALUES (?, ?, ?)
        ON DUPLICATE KEY UPDATE
-         name = CASE WHEN new.name != '' THEN new.name ELSE users.name END,
-         role = new.role`
+         name = CASE WHEN VALUES(name) != '' THEN VALUES(name) ELSE users.name END,
+         role = VALUES(role)`
     ).bind(mobile, name, role),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < UNIX_TIMESTAMP()"),
     env.DB.prepare("INSERT INTO sessions (token_hash, mobile, expires_at) VALUES (?, ?, ?)")

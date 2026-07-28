@@ -1,0 +1,133 @@
+// Hostinger Node.js app entrypoint (Phusion Passenger). Bridges Node's
+// http.Server to the Web-standard fetch(Request) handler in index.ts, and
+// serves the Expo static web export for every non-/api path — mirroring
+// wrangler.toml's old `[assets] run_worker_first = ["/api/*"]` behavior.
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { join, extname, normalize } from "node:path";
+import { Readable } from "node:stream";
+import worker from "./index";
+import { MysqlDb } from "./mysql-db";
+import { LocalImageStore } from "./local-images";
+import type { Env } from "./lib";
+
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
+}
+
+const PORT = Number(process.env.PORT) || 3000;
+const DIST_DIR = join(__dirname, "..", "dist");
+const UPLOADS_DIR = join(__dirname, "..", "uploads");
+
+const env: Env = {
+  DB: new MysqlDb({
+    host: requireEnv("DB_HOST"),
+    port: Number(process.env.DB_PORT) || 3306,
+    user: requireEnv("DB_USER"),
+    password: requireEnv("DB_PASSWORD"),
+    database: requireEnv("DB_NAME"),
+  }),
+  IMAGES: new LocalImageStore(UPLOADS_DIR),
+  ADMIN_MOBILES: process.env.ADMIN_MOBILES || "",
+  OTP_DEV_MODE: process.env.OTP_DEV_MODE,
+};
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".hbc": "application/octet-stream",
+};
+
+function toWebRequest(req: IncomingMessage): Request {
+  const host = req.headers.host || "localhost";
+  const url = `http://${host}${req.url}`;
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (Array.isArray(value)) {
+      for (const v of value) headers.append(key, v);
+    } else if (value !== undefined) {
+      headers.set(key, value);
+    }
+  }
+  const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  return new Request(url, {
+    method: req.method,
+    headers,
+    body: hasBody ? (Readable.toWeb(req) as any) : undefined,
+    duplex: hasBody ? "half" : undefined,
+  } as RequestInit);
+}
+
+async function sendWebResponse(res: ServerResponse, response: Response): Promise<void> {
+  const headers: Record<string, string | string[]> = {};
+  const setCookies: string[] = [];
+  response.headers.forEach((value, key) => {
+    if (key.toLowerCase() === "set-cookie") setCookies.push(value);
+    else headers[key] = value;
+  });
+  if (setCookies.length) headers["set-cookie"] = setCookies;
+  res.writeHead(response.status, headers);
+  if (!response.body) {
+    res.end();
+    return;
+  }
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    res.write(Buffer.from(value));
+  }
+  res.end();
+}
+
+function serveStatic(req: IncomingMessage, res: ServerResponse): void {
+  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  const safePath = normalize(urlPath).replace(/^(\.\.[/\\])+/, "");
+  const candidates = [
+    join(DIST_DIR, safePath),
+    join(DIST_DIR, `${safePath}.html`),
+    join(DIST_DIR, safePath, "index.html"),
+  ];
+  const filePath = candidates.find((p) => existsSync(p) && statSync(p).isFile());
+  const finalPath = filePath || join(DIST_DIR, "+not-found.html");
+  if (!existsSync(finalPath)) {
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("Not found");
+    return;
+  }
+  const ext = extname(finalPath);
+  res.writeHead(filePath ? 200 : 404, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
+  createReadStream(finalPath).pipe(res);
+}
+
+const server = createServer((req, res) => {
+  const path = (req.url || "/").split("?")[0];
+  if (path.startsWith("/api/")) {
+    Promise.resolve(toWebRequest(req))
+      .then((request) => worker.fetch(request, env))
+      .then((response) => sendWebResponse(res, response))
+      .catch((err) => {
+        console.error("Unhandled server error:", err);
+        if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Internal server error" }));
+      });
+    return;
+  }
+  serveStatic(req, res);
+});
+
+server.listen(PORT, () => {
+  console.log(`Pretty Parcel server listening on port ${PORT}`);
+});

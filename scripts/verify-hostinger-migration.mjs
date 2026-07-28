@@ -1,8 +1,9 @@
 // One-shot integration check for the Hostinger migration: starts the
 // compiled Node server against a real MySQL instance and exercises every
 // code path this migration touched (DB adapter, image adapter, node-entry
-// routing). Run once after `pnpm host:build` and a schema+seed load — see
-// docs/superpowers/plans/2026-07-28-hostinger-migration.md Task 8.
+// routing). Run once after `pnpm build` (Expo static export, needed for the
+// dynamic-route static-file check), `pnpm host:build`, and a schema+seed
+// load — see docs/superpowers/plans/2026-07-28-hostinger-migration.md Task 8.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 
@@ -172,6 +173,26 @@ async function run() {
     body: JSON.stringify({ orderId: orderBody.order.orderNumber, status: "shipped" }),
   });
   assert.equal(statusRes.status, 200);
+
+  console.log("Admin: re-apply the same order status (idempotent update regression)...");
+  const statusAgainRes = await fetch(`${BASE}/api/admin/orders/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+    body: JSON.stringify({ orderId: orderBody.order.orderNumber, status: "shipped" }),
+  });
+  assert.equal(statusAgainRes.status, 200, "re-applying the same status must not 404 (mysql2 affectedRows regression)");
+
+  console.log("Admin: re-apply the same coupon active flag (idempotent update regression)...");
+  const couponActiveRes = await fetch(`${BASE}/api/admin/coupons/active`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+    body: JSON.stringify({ code: "NEEMS10", isActive: true }),
+  });
+  assert.equal(couponActiveRes.status, 200, "re-applying the same isActive value must not 404 (mysql2 affectedRows regression)");
+
+  console.log("Static file server: product detail deep-link (dynamic route fallback)...");
+  const productPageRes = await fetch(`${BASE}/product/p01`);
+  assert.equal(productPageRes.status, 200, "GET /product/p01 must resolve to the [id].html static export, not 404");
 
   console.log("All checks passed.");
 }

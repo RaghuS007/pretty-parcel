@@ -29,8 +29,8 @@
     "zustand": "5.0.3"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20260708.1",
     "@playwright/test": "^1.62.0",
+    "@types/node": "^20.14.0",
     "@types/react": "19.2.2",
     "typescript": "6.0.3",
     "wrangler": "^4.107.1"
@@ -54,5 +54,8 @@
     "deploy": "expo export --platform web && wrangler deploy",
     "test:e2e": "playwright test"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
 }

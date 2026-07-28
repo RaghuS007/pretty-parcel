@@ -1,9 +1,43 @@
-// Shared helpers for the Pretty Parcel API worker: env typing, JSON/CORS
+// Shared helpers for the Pretty Parcel API: env typing, JSON/CORS
 // responses, session auth, and row → API-shape serializers.
+// DB/ImageStore are Node-portable interfaces (see server/mysql-db.ts and
+// server/local-images.ts for the concrete implementations) shaped after the
+// Cloudflare D1Database / R2Bucket APIs this code originally targeted.
+
+export interface DbAllResult<T> {
+  results: T[];
+}
+
+export interface DbRunResult {
+  meta: { changes: number };
+}
+
+export interface DbStatement {
+  bind(...values: any[]): DbStatement;
+  all<T>(): Promise<DbAllResult<T>>;
+  first<T>(): Promise<T | null>;
+  run(): Promise<DbRunResult>;
+}
+
+export interface Db {
+  prepare(sql: string): DbStatement;
+  batch(statements: DbStatement[]): Promise<DbRunResult[]>;
+}
+
+export interface ImageObject {
+  body: ReadableStream;
+  httpMetadata?: { contentType?: string };
+}
+
+export interface ImageStore {
+  put(key: string, stream: ReadableStream, opts: { httpMetadata?: { contentType?: string } }): Promise<void>;
+  get(key: string): Promise<ImageObject | null>;
+  delete(key: string): Promise<void>;
+}
 
 export interface Env {
-  DB: D1Database;
-  IMAGES?: R2Bucket;
+  DB: Db;
+  IMAGES?: ImageStore;
   /** Comma-separated mobile numbers granted the admin role at login. */
   ADMIN_MOBILES: string;
   /** "true" (default) returns the generated OTP in the send-otp response — no SMS provider is wired up. */
@@ -109,7 +143,7 @@ export async function getSessionUser(req: Request, env: Env): Promise<SessionUse
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(
     `SELECT u.mobile, u.name, u.role FROM sessions s JOIN users u ON u.mobile = s.mobile
-     WHERE s.token_hash = ? AND s.expires_at > unixepoch()`
+     WHERE s.token_hash = ? AND s.expires_at > UNIX_TIMESTAMP()`
   ).bind(tokenHash).first<SessionUser>();
   return row ?? null;
 }

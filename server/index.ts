@@ -47,6 +47,8 @@ const ALLOWED_IMAGE_TYPES: Record<string, string> = {
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const SAFE_IMAGE_KEY_RE = /^products\/[\w-]+\.(?:jpg|jpeg|png|webp)$/;
 
+type WorkerHandler = { fetch(req: Request, env: Env): Promise<Response> };
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
@@ -126,7 +128,7 @@ export default {
       return errorJson(req, "Internal server error", 500);
     }
   },
-} satisfies ExportedHandler<Env>;
+} satisfies WorkerHandler;
 
 type AuthedHandler = (req: Request, env: Env, user: SessionUser) => Promise<Response>;
 
@@ -220,7 +222,7 @@ async function updateProduct(req: Request, env: Env): Promise<Response> {
 
   await env.DB.prepare(
     `UPDATE products SET name = ?, price_paise = ?, mrp_paise = ?, bestseller = ?, is_new = ?,
-       tags = ?, material = ?, collection = ?, images = ?, is_active = ?, stock_quantity = ?, updated_at = unixepoch()
+       tags = ?, material = ?, collection = ?, images = ?, is_active = ?, stock_quantity = ?, updated_at = UNIX_TIMESTAMP()
      WHERE id = ?`
   ).bind(
     typeof body.name === "string" && body.name.trim() ? body.name.trim() : existing.name,
@@ -406,9 +408,9 @@ async function sendOtp(req: Request, env: Env): Promise<Response> {
   const code = randomOtp();
   await env.DB.prepare(
     `INSERT INTO otp_codes (mobile, code, expires_at, attempts, last_sent_at)
-     VALUES (?, ?, ?, 0, ?)
-     ON CONFLICT(mobile) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at,
-       attempts = 0, last_sent_at = excluded.last_sent_at`
+     VALUES (?, ?, ?, 0, ?) AS new
+     ON DUPLICATE KEY UPDATE code = new.code, expires_at = new.expires_at,
+       attempts = 0, last_sent_at = new.last_sent_at`
   ).bind(mobile, await sha256Hex(code), now + OTP_TTL_SECONDS, now).run();
 
   // No SMS provider integrated yet. In dev mode the OTP is returned in the
@@ -446,12 +448,12 @@ async function verifyOtp(req: Request, env: Env): Promise<Response> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM otp_codes WHERE mobile = ?").bind(mobile),
     env.DB.prepare(
-      `INSERT INTO users (mobile, name, role) VALUES (?, ?, ?)
-       ON CONFLICT(mobile) DO UPDATE SET
-         name = CASE WHEN excluded.name != '' THEN excluded.name ELSE users.name END,
-         role = excluded.role`
+      `INSERT INTO users (mobile, name, role) VALUES (?, ?, ?) AS new
+       ON DUPLICATE KEY UPDATE
+         name = CASE WHEN new.name != '' THEN new.name ELSE users.name END,
+         role = new.role`
     ).bind(mobile, name, role),
-    env.DB.prepare("DELETE FROM sessions WHERE expires_at < unixepoch()"),
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at < UNIX_TIMESTAMP()"),
     env.DB.prepare("INSERT INTO sessions (token_hash, mobile, expires_at) VALUES (?, ?, ?)")
       .bind(await sha256Hex(token), mobile, now + SESSION_TTL_SECONDS),
   ]);
@@ -599,8 +601,8 @@ async function createOrder(req: Request, env: Env, user: SessionUser): Promise<R
     ),
     ...products.map((p) =>
       env.DB.prepare(
-        "UPDATE products SET stock_quantity = stock_quantity - ?1 WHERE id = ?2 AND stock_quantity >= ?1"
-      ).bind(qtyById.get(p.id)!, p.id)
+        "UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ? AND stock_quantity >= ?"
+      ).bind(qtyById.get(p.id)!, p.id, qtyById.get(p.id)!)
     ),
   ];
   const results = await env.DB.batch(statements);

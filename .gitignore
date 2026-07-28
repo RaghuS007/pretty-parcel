@@ -47,3 +47,6 @@ yarn-error.*
 /test-results/
 /playwright-report/
 /playwright/.cache/
+
+# Subagent-driven-development scratch state
+/.superpowers/

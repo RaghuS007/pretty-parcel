@@ -6,6 +6,7 @@ import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { join, extname, normalize } from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import worker from "./index";
 import { MysqlDb } from "./mysql-db";
 import { LocalImageStore } from "./local-images";
@@ -83,16 +84,10 @@ async function sendWebResponse(res: ServerResponse, response: Response): Promise
     res.end();
     return;
   }
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    res.write(Buffer.from(value));
-  }
-  res.end();
+  await pipeline(Readable.fromWeb(response.body as any), res);
 }
 
-function serveStatic(req: IncomingMessage, res: ServerResponse): void {
+async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const safePath = normalize(urlPath).replace(/^(\.\.[/\\])+/, "");
   const candidates = [
@@ -109,7 +104,13 @@ function serveStatic(req: IncomingMessage, res: ServerResponse): void {
   }
   const ext = extname(finalPath);
   res.writeHead(filePath ? 200 : 404, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-  createReadStream(finalPath).pipe(res);
+  try {
+    await pipeline(createReadStream(finalPath), res);
+  } catch (err) {
+    console.error("Error streaming static file:", err);
+    // Headers are already sent at this point, so we can't send a fresh error
+    // response — just let the connection close.
+  }
 }
 
 const server = createServer((req, res) => {
@@ -120,12 +121,26 @@ const server = createServer((req, res) => {
       .then((response) => sendWebResponse(res, response))
       .catch((err) => {
         console.error("Unhandled server error:", err);
-        if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
+        if (res.headersSent || res.writableEnded) {
+          // Response already started (or finished) — appending a fresh JSON
+          // body now would corrupt it. Just close the connection.
+          res.end();
+          return;
+        }
+        res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Internal server error" }));
       });
     return;
   }
-  serveStatic(req, res);
+  serveStatic(req, res).catch((err) => {
+    console.error("Unhandled error serving static file:", err);
+    if (!res.headersSent && !res.writableEnded) {
+      res.writeHead(500, { "Content-Type": "text/plain" });
+      res.end("Internal server error");
+    } else {
+      res.end();
+    }
+  });
 });
 
 server.listen(PORT, () => {

@@ -10,6 +10,7 @@ import { createWriteStream, createReadStream, existsSync } from "node:fs";
 import { mkdir, unlink, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { ImageStore, ImageObject } from "./lib";
 
 export class LocalImageStore implements ImageStore {
@@ -27,13 +28,18 @@ export class LocalImageStore implements ImageStore {
     const filePath = this.filePath(key);
     await mkdir(dirname(filePath), { recursive: true });
     const nodeStream = Readable.fromWeb(stream as any);
-    await new Promise<void>((resolve, reject) => {
+    try {
       const out = createWriteStream(filePath);
-      nodeStream.pipe(out);
-      out.on("finish", resolve);
-      out.on("error", reject);
-      nodeStream.on("error", reject);
-    });
+      await pipeline(nodeStream, out);
+    } catch (error) {
+      // Clean up partially-written file on failure to prevent serving corrupt files
+      try {
+        await unlink(filePath);
+      } catch {
+        // Ignore cleanup errors (file may not exist)
+      }
+      throw error;
+    }
     await writeFile(
       this.metaPath(key),
       JSON.stringify({ contentType: opts.httpMetadata?.contentType || "application/octet-stream" })

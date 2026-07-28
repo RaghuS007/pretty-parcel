@@ -46,7 +46,14 @@ export class MysqlDb implements Db {
   private pool: mysql.Pool;
 
   constructor(options: mysql.PoolOptions) {
-    this.pool = mysql.createPool(options);
+    // FOUND_ROWS makes .affectedRows report rows matched by the WHERE clause
+    // (D1/SQLite .changes semantics), not just rows actually changed. Without
+    // it, an idempotent UPDATE (e.g. setting a status to its current value)
+    // reports affectedRows=0 and callers that treat 0 as "not found" 404
+    // incorrectly. Safe for createOrder()'s guarded stock decrement: that
+    // WHERE clause only matches rows it also changes, so affectedRows is 1
+    // when it matches and 0 when it doesn't, under either semantics.
+    this.pool = mysql.createPool({ ...options, flags: ["FOUND_ROWS"] });
   }
 
   prepare(sql: string): DbStatement {

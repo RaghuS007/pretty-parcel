@@ -9,6 +9,9 @@ dist/
 web-build/
 expo-env.d.ts
 
+# Compiled server (pnpm host:build output)
+/server-dist/
+
 # Native
 .kotlin/
 *.orig.*

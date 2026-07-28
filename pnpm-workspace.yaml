@@ -19,3 +19,8 @@ minimumReleaseAgeExclude:
   - expo-modules-autolinking@57.0.5
   - expo-router@57.0.4
   - expo@57.0.3
+
+allowBuilds:
+  esbuild: true
+  sharp: true
+  workerd: true

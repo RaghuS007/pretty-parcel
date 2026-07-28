@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Tabs, router } from 'expo-router';
 import { Pressable, useWindowDimensions, View, Text, ActivityIndicator, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -8,11 +9,21 @@ export default function TabLayout() {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
 
-  const cartCount = useStore((state) => 
+  const cartCount = useStore((state) =>
     Object.values(state.cart).reduce((acc, qty) => acc + qty, 0)
   );
 
   const initialLoaded = useStore((state) => state.initialLoaded);
+  const setInitialLoaded = useStore((state) => state.setInitialLoaded);
+
+  // Each tab screen has its own local loading state; this flag only gates a
+  // branded splash overlay for the very first paint. It used to be set only
+  // by the Home screen's data fetch, which left the overlay (zIndex 9999,
+  // full-screen) stuck forever for anyone landing directly on another tab
+  // (shared link, bookmark, back/forward).
+  useEffect(() => {
+    setInitialLoaded(true);
+  }, [setInitialLoaded]);
 
   return (
     <View style={{ flex: 1 }}>

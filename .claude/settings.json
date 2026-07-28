@@ -1,5 +1,8 @@
 {
   "enabledPlugins": {
-    "expo@claude-plugins-official": true
+    "expo@claude-plugins-official": true,
+    "ponytail@ponytail": true,
+    "code-review@claude-plugins-official": true,
+    "github@claude-plugins-official": true
   }
 }

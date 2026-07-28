@@ -79,12 +79,12 @@ export function randomOtp(): string {
 export function sessionCookie(token: string, maxAge: number, isDev = false): string {
   // In local dev the Expo web server (:8081) and API worker (:8787) are
   // different origins.  `SameSite=None` is needed so the browser sends the
-  // cookie on cross-origin fetch requests.  Chrome treats localhost as a
-  // potentially trustworthy origin, so `Secure` can remain even over HTTP —
-  // but some other browsers don't, so we drop it in dev.
-  const secure = isDev ? "" : " Secure;";
+  // cookie on cross-origin fetch requests, and browsers unconditionally
+  // reject `SameSite=None` cookies without `Secure` - there's no localhost
+  // exception for that rule (only for requiring actual TLS to set `Secure`
+  // in the first place, which Chrome does waive for localhost).
   const sameSite = isDev ? "None" : "Lax";
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly;${secure} SameSite=${sameSite}; Max-Age=${maxAge}`;
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${maxAge}`;
 }
 
 export function getCookie(req: Request, name: string): string | null {

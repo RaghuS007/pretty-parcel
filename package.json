@@ -30,6 +30,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260708.1",
+    "@playwright/test": "^1.62.0",
     "@types/react": "19.2.2",
     "typescript": "6.0.3",
     "wrangler": "^4.107.1"
@@ -50,7 +51,8 @@
     "db:migrate:0002:local": "wrangler d1 execute pretty-parcel-db -c server/wrangler.dev.toml --persist-to .wrangler/state --local --file server/migrations/0002_product_is_active.sql",
     "db:migrate:0003": "wrangler d1 execute pretty-parcel-db --remote --file server/migrations/0003_product_stock.sql",
     "db:migrate:0003:local": "wrangler d1 execute pretty-parcel-db -c server/wrangler.dev.toml --persist-to .wrangler/state --local --file server/migrations/0003_product_stock.sql",
-    "deploy": "expo export --platform web && wrangler deploy"
+    "deploy": "expo export --platform web && wrangler deploy",
+    "test:e2e": "playwright test"
   },
   "private": true
 }

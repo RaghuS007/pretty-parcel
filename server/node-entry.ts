@@ -3,8 +3,8 @@
 // serves the Expo static web export for every non-/api path — mirroring
 // wrangler.toml's old `[assets] run_worker_first = ["/api/*"]` behavior.
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { join, extname, normalize } from "node:path";
+import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import { join, dirname, extname, normalize } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import worker from "./index";
@@ -48,6 +48,8 @@ const MIME_TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
   ".hbc": "application/octet-stream",
 };
 
@@ -87,6 +89,21 @@ async function sendWebResponse(res: ServerResponse, response: Response): Promise
   await pipeline(Readable.fromWeb(response.body as any), res);
 }
 
+/**
+ * Expo's static web export emits one literal file per dynamic route segment
+ * (e.g. app/(tabs)/product/[id].tsx -> dist/product/[id].html), not one file
+ * per id. A request like /product/p01 matches none of the exact/.html/
+ * index.html candidates above, so fall back to any `[param].html` sibling in
+ * the requested path's directory. Generalizes to any dynamic route, not just
+ * /product/[id].
+ */
+function findDynamicRouteFile(requestedPath: string): string | null {
+  const dir = dirname(join(DIST_DIR, requestedPath));
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return null;
+  const match = readdirSync(dir).find((f) => /^\[.+\]\.html$/.test(f));
+  return match ? join(dir, match) : null;
+}
+
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const safePath = normalize(urlPath).replace(/^(\.\.[/\\])+/, "");
@@ -95,7 +112,8 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     join(DIST_DIR, `${safePath}.html`),
     join(DIST_DIR, safePath, "index.html"),
   ];
-  const filePath = candidates.find((p) => existsSync(p) && statSync(p).isFile());
+  const filePath =
+    candidates.find((p) => existsSync(p) && statSync(p).isFile()) || findDynamicRouteFile(safePath) || undefined;
   const finalPath = filePath || join(DIST_DIR, "+not-found.html");
   if (!existsSync(finalPath)) {
     res.writeHead(404, { "Content-Type": "text/plain" });

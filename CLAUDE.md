@@ -17,6 +17,13 @@ pnpm build                # expo export --platform web, using .env.production's 
 pnpm host:build           # compile server/ to server-dist/ (CommonJS, for Hostinger's Node app)
 pnpm host:start           # run the compiled server locally (needs DB_HOST/DB_USER/DB_PASSWORD/DB_NAME env vars)
 ```
+## Hostinger deployment (theprettyparcel.in)
+Git auto-deploy from `main` — every push to `main` rebuilds and redeploys the live site.
+Hostinger build settings: package manager **pnpm** (no package-lock.json — don't add one), app type `express`,
+build script `build:hostinger`, entry file `server-dist/node-entry.js`, Node 22.
+Runtime env vars (set in hPanel / Hostinger API, never committed): `DB_HOST=127.0.0.1`, `DB_PORT=3306`,
+`DB_USER`, `DB_PASSWORD`, `DB_NAME`, `ADMIN_MOBILES`, `OTP_DEV_MODE`.
+
 No test suite exists. Verify API changes with `pnpm host:build && pnpm host:start` + curl, against a local or tunneled MySQL.
 
 One-time MySQL setup (local dev or Hostinger's hPanel → MySQL Databases):

@@ -43,6 +43,7 @@
     "build": "expo export --platform web",
     "typecheck": "tsc --noEmit && tsc -p server",
     "host:build": "tsc -p server/tsconfig.build.json",
+    "build:hostinger": "expo export --platform web && tsc -p server/tsconfig.build.json",
     "host:start": "node server-dist/node-entry.js",
     "test:e2e": "playwright test"
   },

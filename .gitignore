@@ -53,3 +53,6 @@ yarn-error.*
 
 # Subagent-driven-development scratch state
 /.superpowers/
+
+# Claude Code personal settings
+.claude/settings.local.json

@@ -170,9 +170,12 @@ async function withProductMeta(html: string, productId: string, origin: string):
     image ? `<meta property="og:image" content="${escapeHtml(image)}"/>` : "",
   ].join("");
 
-  return html.includes('<title data-rh="true"></title>')
-    ? html.replace('<title data-rh="true"></title>', tags)
-    : html.replace("</head>", `${tags}</head>`);
+  // Drop the site-wide defaults the static export put in (app/_layout.tsx)
+  // so crawlers see one title and one description.
+  const stripped = html
+    .replace(/<title data-rh="true">[^<]*<\/title>/g, "")
+    .replace(/<meta data-rh="true" (?:name="description"|property="og:(?:title|description)")[^>]*>/g, "");
+  return stripped.replace("</head>", `${tags}</head>`);
 }
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {

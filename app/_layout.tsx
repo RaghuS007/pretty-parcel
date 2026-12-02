@@ -1,5 +1,6 @@
 import { useFonts } from 'expo-font';
 import { Stack, DefaultTheme, ThemeProvider } from 'expo-router';
+import Head from 'expo-router/head';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import 'react-native-reanimated';
@@ -28,6 +29,25 @@ export const unstable_settings = {
   initialRouteName: '(tabs)',
 };
 
+// Site-wide defaults; a screen's own <Head> (e.g. the product page) overrides them.
+// Rendered even before fonts load, because the static export never loads fonts
+// and would otherwise ship every page with an empty <title>.
+const DEFAULT_TITLE = 'The Pretty Parcel by Neems | Demi-fine & Oxidised Jewellery, Hair Accessories';
+const DEFAULT_DESCRIPTION =
+  'Shop demi-fine and oxidised jewellery and hair accessories from The Pretty Parcel by Neems. Free shipping on orders over ₹999.';
+
+function DefaultHead() {
+  return (
+    <Head>
+      <title>{DEFAULT_TITLE}</title>
+      <meta name="description" content={DEFAULT_DESCRIPTION} />
+      <meta property="og:site_name" content="The Pretty Parcel" />
+      <meta property="og:title" content={DEFAULT_TITLE} />
+      <meta property="og:description" content={DEFAULT_DESCRIPTION} />
+    </Head>
+  );
+}
+
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
 
@@ -54,10 +74,15 @@ export default function RootLayout() {
   }, [loaded]);
 
   if (!loaded) {
-    return null;
+    return <DefaultHead />;
   }
 
-  return <RootLayoutNav />;
+  return (
+    <>
+      <DefaultHead />
+      <RootLayoutNav />
+    </>
+  );
 }
 
 function RootLayoutNav() {

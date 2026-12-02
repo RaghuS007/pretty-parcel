@@ -104,6 +104,26 @@ function findDynamicRouteFile(requestedPath: string): string | null {
   return match ? join(dir, match) : null;
 }
 
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Strict-Transport-Security": "max-age=31536000",
+};
+
+/**
+ * Expo's export content-hashes everything under /_expo/static and /assets,
+ * so those can be cached forever (by Hostinger's CDN and by browsers). HTML
+ * and anything else must be revalidated so a deploy is picked up immediately.
+ */
+function cacheControlFor(urlPath: string, ext: string): string {
+  const p = urlPath.replace(/\\/g, "/");
+  if (ext !== ".html" && (p.startsWith("/_expo/static/") || p.startsWith("/assets/"))) {
+    return "public, max-age=31536000, immutable";
+  }
+  return "no-cache";
+}
+
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const safePath = normalize(urlPath).replace(/^(\.\.[/\\])+/, "");
@@ -121,7 +141,11 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     return;
   }
   const ext = extname(finalPath);
-  res.writeHead(filePath ? 200 : 404, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
+  res.writeHead(filePath ? 200 : 404, {
+    "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+    "Cache-Control": filePath ? cacheControlFor(safePath, ext) : "no-cache",
+    ...SECURITY_HEADERS,
+  });
   try {
     await pipeline(createReadStream(finalPath), res);
   } catch (err) {

@@ -421,7 +421,10 @@ export class ApiOrderRepository implements IOrderRepository {
         credentials: "include",
         body: JSON.stringify({ orderId, status })
       });
-      if (!res.ok) throw new Error("Failed to update order status");
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || "Failed to update order status");
+      }
     } catch (e) {
       console.error("Error in updateOrderStatus:", e);
       throw e;

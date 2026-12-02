@@ -570,7 +570,8 @@ async function createOrder(req: Request, env: Env, user: SessionUser): Promise<R
     if (!coupon) return errorJson(req, "That coupon code isn't valid", 400);
     const check = couponDiscountRupees(coupon, subtotalPaise / 100);
     if (!check.valid) return errorJson(req, check.msg, 400);
-    discountPaise = check.discount * 100;
+    // A flat coupon larger than the cart must not record a discount bigger than the subtotal.
+    discountPaise = Math.min(check.discount * 100, subtotalPaise);
     couponCode = code;
   }
 
@@ -644,11 +645,32 @@ async function updateOrderStatus(req: Request, env: Env): Promise<Response> {
   if (!orderNumber || !ORDER_STATUSES.includes(status)) {
     return errorJson(req, "orderId and a valid status are required", 400);
   }
-  // TODO: restock — cancelling an order does not currently return its items'
-  // stock_quantity. Out of scope for now; needs order_items lookup + a
-  // guarded increment batch similar to createOrder()'s decrement.
-  const result = await env.DB.prepare("UPDATE orders SET status = ? WHERE order_number = ?")
-    .bind(status, orderNumber).run();
-  if (!result.meta.changes) return errorJson(req, "Order not found", 404);
+  const order = await env.DB.prepare("SELECT id, status FROM orders WHERE order_number = ?")
+    .bind(orderNumber).first<{ id: string; status: string }>();
+  if (!order) return errorJson(req, "Order not found", 404);
+  if (order.status === status) return json(req, { ok: true });
+  // Cancelling returns stock, so a cancelled order is final — reopening it
+  // would sell stock that has already been given back.
+  if (order.status === "cancelled") {
+    return errorJson(req, "This order is cancelled and can't be changed", 409);
+  }
+
+  // The `status <> 'cancelled'` guard lets exactly one of two concurrent
+  // cancel requests through, so stock is returned at most once.
+  const result = await env.DB.prepare(
+    "UPDATE orders SET status = ? WHERE id = ? AND status <> 'cancelled'"
+  ).bind(status, order.id).run();
+  if (!result.meta.changes) {
+    return errorJson(req, "This order is cancelled and can't be changed", 409);
+  }
+
+  if (status === "cancelled") {
+    const items = await orderItemsFor(env, [order.id]);
+    const restock = (items.get(order.id) ?? []).map((i) =>
+      env.DB.prepare("UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?")
+        .bind(i.qty, i.product_id)
+    );
+    if (restock.length) await env.DB.batch(restock);
+  }
   return json(req, { ok: true });
 }

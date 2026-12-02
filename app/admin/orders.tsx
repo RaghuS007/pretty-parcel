@@ -7,6 +7,7 @@ import {
   Pressable,
   ActivityIndicator,
   Platform,
+  Alert,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { OrderRepository } from "../../src/repository";
@@ -37,12 +38,10 @@ export default function AdminOrders() {
     loadOrders();
   }, []);
 
-  const getStatusLabelAndColor = (status: Order["status"] | "packed") => {
+  const getStatusLabelAndColor = (status: Order["status"]) => {
     switch (status) {
       case "processing":
         return { label: "Placed", bgColor: "#EADFCF", textColor: "#7A5C3E" };
-      case "packed":
-        return { label: "Packed", bgColor: "#FFD6C9", textColor: "#2C2C2A" };
       case "shipped":
         return { label: "Shipped", bgColor: "#E8C9A0", textColor: "#2C2C2A" };
       case "delivered":
@@ -54,11 +53,10 @@ export default function AdminOrders() {
     }
   };
 
-  const getNextStatus = (currentStatus: Order["status"] | "packed"): Order["status"] | "packed" | null => {
+  // Must stay within the statuses the server and the DB CHECK constraint accept.
+  const getNextStatus = (currentStatus: Order["status"]): Order["status"] | null => {
     switch (currentStatus) {
       case "processing":
-        return "packed";
-      case "packed":
         return "shipped";
       case "shipped":
         return "delivered";
@@ -67,27 +65,34 @@ export default function AdminOrders() {
     }
   };
 
-  const handleAdvanceStatus = async (orderId: string, currentStatus: Order["status"]) => {
-    const next = getNextStatus(currentStatus);
-    if (!next) return;
+  const confirmCancel = (orderId: string): Promise<boolean> => {
+    const message = `Cancel order ${orderId}? Its items will be returned to stock.`;
+    if (Platform.OS === "web") return Promise.resolve(window.confirm(message));
+    return new Promise((resolve) =>
+      Alert.alert("Cancel order", message, [
+        { text: "Keep order", style: "cancel", onPress: () => resolve(false) },
+        { text: "Cancel order", style: "destructive", onPress: () => resolve(true) },
+      ])
+    );
+  };
+
+  const handleSetStatus = async (orderId: string, next: Order["status"]) => {
+    if (next === "cancelled" && !(await confirmCancel(orderId))) return;
 
     setUpdatingId(orderId);
     try {
-      await OrderRepository.updateOrderStatus(orderId, next as Order["status"]);
-      
-      // Update local state list
-      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: next as Order["status"] } : o));
-      
+      await OrderRepository.updateOrderStatus(orderId, next);
+      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: next } : o));
       showToast({
         type: "success",
-        title: "Order Advanced",
-        message: `Order status successfully advanced to ${next.toUpperCase()}.`,
+        title: next === "cancelled" ? "Order Cancelled" : "Order Updated",
+        message: `Order ${orderId} is now ${getStatusLabelAndColor(next).label}.`,
       });
     } catch (e) {
       showToast({
         type: "error",
         title: "Failed to Update",
-        message: "Failed to update order status overlay in AsyncStorage.",
+        message: e instanceof Error ? e.message : "Could not update the order status. Please try again.",
       });
     } finally {
       setUpdatingId(null);
@@ -105,7 +110,7 @@ export default function AdminOrders() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.welcomeSubtitle}>
-        Manage order pipeline from Packed through Delivered. All client-side updates are synced to database.
+        Move orders from Placed to Shipped to Delivered. Cancelling an order returns its items to stock.
       </Text>
 
       {orders.map(o => {
@@ -161,7 +166,7 @@ export default function AdminOrders() {
 
             {nextStatus && (
               <Pressable
-                onPress={() => handleAdvanceStatus(o.id, o.status)}
+                onPress={() => handleSetStatus(o.id, nextStatus)}
                 disabled={isUpdating}
                 style={({ pressed }) => [
                   styles.actionBtn,
@@ -179,13 +184,23 @@ export default function AdminOrders() {
                 </View>
               )}</Pressable>
             )}
+
+            {o.status === "processing" && (
+              <Pressable
+                onPress={() => handleSetStatus(o.id, "cancelled")}
+                disabled={isUpdating}
+                style={({ pressed }) => [styles.cancelBtn, pressed && styles.actionBtnPressed]}
+              >
+                <Text style={styles.cancelBtnText}>Cancel order</Text>
+              </Pressable>
+            )}
           </View>
         );
       })}
 
       {orders.length === 0 && (
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>No orders registered in mock database.</Text>
+          <Text style={styles.emptyText}>No orders yet.</Text>
         </View>
       )}
     </ScrollView>
@@ -321,6 +336,17 @@ const styles = StyleSheet.create({
     fontFamily: THEME.fonts.body.semibold,
     fontSize: 11,
     color: THEME.colors.white,
+  },
+  cancelBtn: {
+    height: 32,
+    marginTop: THEME.spacing.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelBtnText: {
+    fontFamily: THEME.fonts.body.medium,
+    fontSize: 11,
+    color: THEME.colors.error,
   },
   emptyContainer: {
     paddingVertical: 40,

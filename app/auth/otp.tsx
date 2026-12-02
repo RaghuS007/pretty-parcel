@@ -105,7 +105,7 @@ export default function OtpScreen() {
         showToast({
           type: "error",
           title: "Verification Failed",
-          message: res.error || "Wrong OTP. Try entering 123456.",
+          message: res.error || "Incorrect code. Please try again.",
         });
       }
     } catch (err) {
@@ -130,7 +130,8 @@ export default function OtpScreen() {
         showToast({
           type: "success",
           title: "Code Sent",
-          message: "A new OTP verification code has been sent. Demo: 123456.",
+          // res.msg carries the demo code in mock mode and in OTP dev mode.
+          message: res.msg,
         });
       } else {
         showToast({
@@ -226,7 +227,7 @@ export default function OtpScreen() {
           )}
         </View>
         
-        <Text style={styles.demoMutedText}>Demo tip: Enter "123456"</Text>
+        {!USE_LIVE_API && <Text style={styles.demoMutedText}>Demo tip: Enter "123456"</Text>}
       </View>
     </View>
   );

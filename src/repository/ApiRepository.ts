@@ -464,7 +464,7 @@ export class ApiAuthRepository implements IAuthRepository {
       });
       const data = await res.json();
       if (!res.ok) {
-        return { success: false, error: data.error || "Incorrect OTP code. Try entering 123456" };
+        return { success: false, error: data.error || "Incorrect OTP code. Please try again" };
       }
       return {
         success: true,

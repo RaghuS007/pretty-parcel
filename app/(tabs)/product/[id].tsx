@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
+import Head from "expo-router/head";
 import { Feather } from "@expo/vector-icons";
 import { Product, Review } from "../../../src/data/types";
 import { ProductRepository } from "../../../src/repository";
@@ -182,8 +183,19 @@ export default function ProductDetailScreen() {
   const reviewsList = MOCK_REVIEWS_CATALOG[product.cat] || MOCK_REVIEWS_CATALOG["demi-fine"];
   const recommendedItems = getRecommendedProducts();
 
+  // Keep in step with productMeta() in server/node-entry.ts, which puts the
+  // same tags into the HTML for crawlers and link previews.
+  const pageTitle = `${product.name} | The Pretty Parcel`;
+  const pageDescription = `${product.name} – ${product.material}. ${formattedPrice(product.price)} at The Pretty Parcel by Neems.`;
+
   return (
     <View style={styles.outerContainer}>
+      <Head>
+        <title>{pageTitle}</title>
+        <meta name="description" content={pageDescription} />
+        <meta property="og:title" content={pageTitle} />
+        <meta property="og:description" content={pageDescription} />
+      </Head>
       <DesktopHeader />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         <View style={isDesktop ? { flexDirection: "row", maxWidth: 1200, width: "100%", alignSelf: "center", gap: 24, padding: 24 } : null}>

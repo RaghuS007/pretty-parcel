@@ -4,6 +4,7 @@
 // wrangler.toml's old `[assets] run_worker_first = ["/api/*"]` behavior.
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, dirname, extname, normalize } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -124,6 +125,56 @@ function cacheControlFor(urlPath: string, ext: string): string {
   return "no-cache";
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+const formatRupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+
+/**
+ * The static export has one product/[id].html for every product, with an
+ * empty <title>, and link-preview crawlers (WhatsApp, Facebook) don't run
+ * JavaScript. So fill in the product's title, description and image here.
+ * Keep the wording in step with the <Head> in app/(tabs)/product/[id].tsx.
+ * data-rh lets expo-router/head take these tags over once the app loads.
+ */
+async function withProductMeta(html: string, productId: string, origin: string): Promise<string> {
+  let row: { name: string; material: string; price_paise: number; images: string } | null = null;
+  try {
+    row = await env.DB.prepare(
+      "SELECT name, material, price_paise, images FROM products WHERE id = ? AND is_active = 1"
+    ).bind(productId).first();
+  } catch (err) {
+    console.error("Product meta lookup failed:", err);
+  }
+  if (!row) return html;
+
+  const title = `${row.name} | The Pretty Parcel`;
+  const description = `${row.name} – ${row.material}. ${formatRupees.format(row.price_paise / 100)} at The Pretty Parcel by Neems.`;
+  let image: string | undefined;
+  try {
+    const first = (JSON.parse(row.images) as string[])[0];
+    if (first) image = /^https?:/i.test(first) ? first : origin + first;
+  } catch {
+    // Malformed images JSON: skip og:image rather than fail the page.
+  }
+
+  const tags = [
+    `<title data-rh="true">${escapeHtml(title)}</title>`,
+    `<meta data-rh="true" name="description" content="${escapeHtml(description)}"/>`,
+    `<meta data-rh="true" property="og:title" content="${escapeHtml(title)}"/>`,
+    `<meta data-rh="true" property="og:description" content="${escapeHtml(description)}"/>`,
+    `<meta property="og:type" content="product"/>`,
+    `<meta property="og:url" content="${escapeHtml(`${origin}/product/${productId}`)}"/>`,
+    `<link rel="canonical" href="${escapeHtml(`${origin}/product/${productId}`)}"/>`,
+    image ? `<meta property="og:image" content="${escapeHtml(image)}"/>` : "",
+  ].join("");
+
+  return html.includes('<title data-rh="true"></title>')
+    ? html.replace('<title data-rh="true"></title>', tags)
+    : html.replace("</head>", `${tags}</head>`);
+}
+
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const safePath = normalize(urlPath).replace(/^(\.\.[/\\])+/, "");
@@ -141,6 +192,16 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
     return;
   }
   const ext = extname(finalPath);
+
+  const productMatch = filePath && urlPath.match(/^\/product\/([\w-]+)\/?$/);
+  if (productMatch) {
+    const html = await readFile(filePath, "utf-8");
+    const host = req.headers.host || "theprettyparcel.in";
+    res.writeHead(200, { "Content-Type": MIME_TYPES[".html"], "Cache-Control": "no-cache", ...SECURITY_HEADERS });
+    res.end(await withProductMeta(html, productMatch[1], `https://${host}`));
+    return;
+  }
+
   res.writeHead(filePath ? 200 : 404, {
     "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
     "Cache-Control": filePath ? cacheControlFor(safePath, ext) : "no-cache",

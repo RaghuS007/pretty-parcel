@@ -168,7 +168,7 @@ export default function ProductDetailScreen() {
       <View style={styles.errorContainer}>
         <Feather name="alert-triangle" size={32} color={THEME.colors.primary} />
         <Text style={styles.errorText}>Oops! Product not found.</Text>
-        <Pressable onPress={() => router.back()} style={styles.backBtn}>
+        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace("/shop"))} style={styles.backBtn}>
           <Text style={styles.backBtnText}>Go Back</Text>
         </Pressable>
       </View>

@@ -28,6 +28,10 @@ export default function TabLayout() {
   return (
     <View style={{ flex: 1 }}>
       <Tabs
+        // Product pages are a hidden tab. With the default ("firstRoute"),
+        // switching tabs replaced the browser history entry, so Back from a
+        // product left the site instead of returning to the shop.
+        backBehavior="history"
         screenOptions={{
           headerShown: !isDesktop,
           tabBarActiveTintColor: THEME.colors.primary,
@@ -108,6 +112,9 @@ export default function TabLayout() {
         />
         <Tabs.Screen
           name="product/[id]"
+          // A distinct id per product, so product -> related product adds a
+          // history entry and Back returns to the previous product.
+          getId={({ params }) => (params as { id?: string } | undefined)?.id}
           options={{
             href: null,
             title: "Product Details",
@@ -115,7 +122,11 @@ export default function TabLayout() {
             headerTintColor: THEME.colors.primary,
             headerShadowVisible: false,
             headerLeft: () => (
-              <Pressable onPress={() => router.back()} style={{ marginLeft: 16 }}>
+              <Pressable
+                // Visitors who open a product from a shared link have nothing to go back to.
+                onPress={() => (router.canGoBack() ? router.back() : router.replace("/shop"))}
+                style={{ marginLeft: 16 }}
+              >
                 <Feather name="arrow-left" size={22} color={THEME.colors.primary} />
               </Pressable>
             ),

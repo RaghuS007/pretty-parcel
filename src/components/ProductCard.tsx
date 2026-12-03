@@ -1,7 +1,7 @@
 import React from "react";
 import { StyleSheet, Text, View, Pressable, Dimensions } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { Link } from "expo-router";
 import { Product } from "../data/types";
 import { THEME } from "../constants/theme";
 import { useStore } from "../store/useStore";
@@ -46,12 +46,22 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
     : 0;
 
-  const handlePress = () => {
-    router.push(`/product/${product.id}`);
+  // The card is a real link (an <a href> on web) so search engines can find
+  // product pages. Buttons inside it must stop the press from also following
+  // the link: stopPropagation for the app's own handler, preventDefault for
+  // the browser's default <a> navigation.
+  const stopLink = (e: any) => {
+    e?.stopPropagation?.();
+    e?.preventDefault?.();
+  };
+
+  const handleWishlist = (e: any) => {
+    stopLink(e);
+    toggleWishlist(product.id);
   };
 
   const handleQuickAdd = (e: any) => {
-    e.stopPropagation(); // Stop navigation to detail page
+    stopLink(e);
     addToCart(product.id, 1);
     showToast({
       type: "success",
@@ -61,8 +71,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   };
 
   return (
+    <Link href={`/product/${product.id}`} asChild>
     <Pressable
-      onPress={handlePress}
       style={({ pressed }) => [
         styles.card,
         { width },
@@ -94,7 +104,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
         {/* Wishlist Button Overlay */}
         <Pressable
-          onPress={() => toggleWishlist(product.id)}
+          onPress={handleWishlist}
           style={({ pressed }) => [
             styles.wishlistBtn,
             pressed && styles.wishlistBtnPressed,
@@ -151,6 +161,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         </View>
       </View>
     </Pressable>
+    </Link>
   );
 };
 

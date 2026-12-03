@@ -20,6 +20,9 @@ function requireEnv(name: string): string {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
+// The one public address of the site. Canonical URLs, the sitemap and the
+// www redirect all use it, so search engines see a single copy of each page.
+const SITE_ORIGIN = (process.env.SITE_ORIGIN || "https://theprettyparcel.in").replace(/\/+$/, "");
 const DIST_DIR = join(__dirname, "..", "dist");
 const UPLOADS_DIR = join(__dirname, "..", "uploads");
 
@@ -138,26 +141,68 @@ const formatRupees = new Intl.NumberFormat("en-IN", { style: "currency", currenc
  * Keep the wording in step with the <Head> in app/(tabs)/product/[id].tsx.
  * data-rh lets expo-router/head take these tags over once the app loads.
  */
-async function withProductMeta(html: string, productId: string, origin: string): Promise<string> {
-  let row: { name: string; material: string; price_paise: number; images: string } | null = null;
+interface ProductMetaRow {
+  name: string;
+  material: string;
+  price_paise: number;
+  images: string;
+  stock_quantity: number;
+}
+
+/** JSON inside <script> must not be able to close the tag. */
+function jsonForScript(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+/**
+ * Returns null when the product doesn't exist or isn't active, so the caller
+ * can answer 404 instead of a 200 page with nothing on it (a "soft 404").
+ * A database error is not "not found": the page is served without the tags.
+ */
+async function productPage(html: string, productId: string): Promise<string | null> {
+  let row: ProductMetaRow | null;
   try {
     row = await env.DB.prepare(
-      "SELECT name, material, price_paise, images FROM products WHERE id = ? AND is_active = 1"
-    ).bind(productId).first();
+      "SELECT name, material, price_paise, images, stock_quantity FROM products WHERE id = ? AND is_active = 1"
+    ).bind(productId).first<ProductMetaRow>();
   } catch (err) {
     console.error("Product meta lookup failed:", err);
+    return html;
   }
-  if (!row) return html;
+  if (!row) return null;
 
+  const url = `${SITE_ORIGIN}/product/${productId}`;
   const title = `${row.name} | The Pretty Parcel`;
   const description = `${row.name} – ${row.material}. ${formatRupees.format(row.price_paise / 100)} at The Pretty Parcel by Neems.`;
-  let image: string | undefined;
+  let images: string[] = [];
   try {
-    const first = (JSON.parse(row.images) as string[])[0];
-    if (first) image = /^https?:/i.test(first) ? first : origin + first;
+    images = (JSON.parse(row.images) as string[])
+      .filter(Boolean)
+      .map((src) => (/^https?:/i.test(src) ? src : SITE_ORIGIN + src));
   } catch {
-    // Malformed images JSON: skip og:image rather than fail the page.
+    // Malformed images JSON: leave images out rather than fail the page.
   }
+
+  // Only facts from the database: no ratings or reviews, which aren't real yet.
+  const productSchema = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: row.name,
+    description,
+    sku: productId,
+    url,
+    ...(images.length ? { image: images } : {}),
+    ...(row.material ? { material: row.material } : {}),
+    brand: { "@type": "Brand", name: "The Pretty Parcel" },
+    offers: {
+      "@type": "Offer",
+      url,
+      price: (row.price_paise / 100).toFixed(2),
+      priceCurrency: "INR",
+      availability: row.stock_quantity > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+      itemCondition: "https://schema.org/NewCondition",
+    },
+  };
 
   const tags = [
     `<title data-rh="true">${escapeHtml(title)}</title>`,
@@ -165,9 +210,10 @@ async function withProductMeta(html: string, productId: string, origin: string):
     `<meta data-rh="true" property="og:title" content="${escapeHtml(title)}"/>`,
     `<meta data-rh="true" property="og:description" content="${escapeHtml(description)}"/>`,
     `<meta property="og:type" content="product"/>`,
-    `<meta property="og:url" content="${escapeHtml(`${origin}/product/${productId}`)}"/>`,
-    `<link rel="canonical" href="${escapeHtml(`${origin}/product/${productId}`)}"/>`,
-    image ? `<meta property="og:image" content="${escapeHtml(image)}"/>` : "",
+    `<meta property="og:url" content="${escapeHtml(url)}"/>`,
+    `<link rel="canonical" href="${escapeHtml(url)}"/>`,
+    images[0] ? `<meta property="og:image" content="${escapeHtml(images[0])}"/>` : "",
+    `<script type="application/ld+json">${jsonForScript(productSchema)}</script>`,
   ].join("");
 
   // Drop the site-wide defaults the static export put in (app/_layout.tsx)
@@ -176,6 +222,39 @@ async function withProductMeta(html: string, productId: string, origin: string):
     .replace(/<title data-rh="true">[^<]*<\/title>/g, "")
     .replace(/<meta data-rh="true" (?:name="description"|property="og:(?:title|description)")[^>]*>/g, "");
   return stripped.replace("</head>", `${tags}</head>`);
+}
+
+const ROBOTS_TXT = [
+  "User-agent: *",
+  "Allow: /",
+  "Disallow: /admin",
+  "Disallow: /account",
+  "Disallow: /auth",
+  "Disallow: /cart",
+  "Disallow: /checkout",
+  "Allow: /api/images/",
+  "Disallow: /api/",
+  "",
+  `Sitemap: ${SITE_ORIGIN}/sitemap.xml`,
+  "",
+].join("\n");
+
+async function sitemapXml(): Promise<string> {
+  const { results } = await env.DB.prepare(
+    "SELECT id, updated_at FROM products WHERE is_active = 1 ORDER BY id"
+  ).all<{ id: string; updated_at: number | null }>();
+  const entry = (path: string, lastmod?: number | null) =>
+    `<url><loc>${escapeHtml(SITE_ORIGIN + path)}</loc>` +
+    (lastmod ? `<lastmod>${new Date(lastmod * 1000).toISOString().slice(0, 10)}</lastmod>` : "") +
+    `</url>`;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    entry("/"),
+    entry("/shop"),
+    ...results.map((p) => entry(`/product/${encodeURIComponent(p.id)}`, p.updated_at)),
+    "</urlset>",
+  ].join("\n");
 }
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -198,10 +277,11 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
 
   const productMatch = filePath && urlPath.match(/^\/product\/([\w-]+)\/?$/);
   if (productMatch) {
-    const html = await readFile(filePath, "utf-8");
-    const host = req.headers.host || "theprettyparcel.in";
-    res.writeHead(200, { "Content-Type": MIME_TYPES[".html"], "Cache-Control": "no-cache", ...SECURITY_HEADERS });
-    res.end(await withProductMeta(html, productMatch[1], `https://${host}`));
+    const page = await productPage(await readFile(filePath, "utf-8"), productMatch[1]);
+    const notFoundPath = join(DIST_DIR, "+not-found.html");
+    const html = page ?? (existsSync(notFoundPath) ? await readFile(notFoundPath, "utf-8") : "Not found");
+    res.writeHead(page ? 200 : 404, { "Content-Type": MIME_TYPES[".html"], "Cache-Control": "no-cache", ...SECURITY_HEADERS });
+    res.end(html);
     return;
   }
 
@@ -221,6 +301,31 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
 
 const server = createServer((req, res) => {
   const path = (req.url || "/").split("?")[0];
+
+  if ((req.headers.host || "").toLowerCase().startsWith("www.")) {
+    res.writeHead(301, { Location: SITE_ORIGIN + (req.url || "/") });
+    res.end();
+    return;
+  }
+  if (path === "/robots.txt") {
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+    res.end(ROBOTS_TXT);
+    return;
+  }
+  if (path === "/sitemap.xml") {
+    sitemapXml()
+      .then((xml) => {
+        res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+        res.end(xml);
+      })
+      .catch((err) => {
+        console.error("Sitemap generation failed:", err);
+        res.writeHead(500, { "Content-Type": "text/plain" });
+        res.end("Sitemap unavailable");
+      });
+    return;
+  }
+
   if (path.startsWith("/api/")) {
     Promise.resolve(toWebRequest(req))
       .then((request) => worker.fetch(request, env))
